@@ -84,5 +84,6 @@ captive_portal:
   - Enable **Allow the device to perform Home Assistant actions** for the device (Settings → Devices & services → ESPHome → your device → Configure). Without it Home Assistant rejects the forecast request.
   - Check `weather_entity_id` is a real weather entity that supports forecasts (Developer tools → Actions → `weather.get_forecasts`).
   - The device log shows `daily forecast request failed` when the request is refused.
+  - `no forecast reply from Home Assistant after 5s` in the log means the request went out but nothing came back; check the weather entity and Home Assistant's own log.
 - **No logs / device disappears**
   - Deep sleep run duration can be too short for Wi‑Fi + API + sensor reads. Increase `deep_sleep.run_duration` in your device YAML.

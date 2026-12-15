@@ -21,7 +21,7 @@ esphome:
       - component.update: battery_level
       - component.update: sht4x_component
       # Refresh the e-paper once per wake, after Home Assistant has sent the time,
-      # current weather and the forecast replies (see api.on_client_connected).
+      # current weather and the forecast replies (see script fetch_forecast).
       # Drawing earlier shows placeholder text until the next refresh. The timeout
       # still draws something if HA is unreachable.
       - wait_until:
@@ -407,7 +407,7 @@ display:
 
       auto ok_float = [](float v) -> bool { return v == v; };  // NaN check
 
-      // Forecast text pushed from Home Assistant (see api.on_client_connected).
+      // Forecast text pushed from Home Assistant (see script fetch_forecast).
       auto split = [](const std::string &str, char sep) -> std::vector<std::string> {
         std::vector<std::string> out;
         size_t start = 0;
