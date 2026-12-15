@@ -546,7 +546,12 @@ display:
       right -= measWidth + 10;
       // timestamp
       char timeStr[32];
-      strftime(timeStr, sizeof(timeStr), "%R %Z", &timeinfo); // e.g. 12:34PM
+      // Re-derive the broken-down time with localtime_r so the zone abbreviation (%Z) is set;
+      // ESPTime::to_c_tm() leaves it empty, which printed "GMT" next to the local time.
+      time_t ts = now.timestamp;
+      struct tm lt;
+      localtime_r(&ts, &lt);
+      strftime(timeStr, sizeof(timeStr), "%R %Z", &lt); // e.g. 23:33 EST
       it.printf(right, bottom+3, id(font_20), TextAlign::BOTTOM_RIGHT, timeStr);
       id(font_20).measure(timeStr, &measWidth, &measXOoffset, &measBaseline, &measHeight);
       right -= measWidth;
