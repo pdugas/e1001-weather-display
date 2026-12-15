@@ -3,10 +3,6 @@ substitutions:
 
   weather_entity_id: "weather.nws"
   sun_entity_id: "sun.sun"
-  # Provide flattened daily forecast attributes (see `home-assistant-e1001-templates.yaml`)
-  daily_forecast_entity_id: "sensor.e1001_daily_forecast"
-  hourly_forecast_entity_id: "sensor.e1001_hourly_forecast"
-  sun_info_entity_id: "sensor.e1001_sun_info"
 
   # Optional integrations: set the entity id to enable, or leave empty to disable.
   allergy_index_entity_id: ""
@@ -24,26 +20,84 @@ esphome:
       - component.update: battery_voltage
       - component.update: battery_level
       - component.update: sht4x_component
-      # Refresh the e-paper once per wake, after Home Assistant has sent the
-      # time, current weather, forecast templates and sun info. Drawing earlier
-      # shows "--" and "Missing Home Assistant templates" placeholders until the
-      # next refresh. The timeout still draws something if HA is unreachable.
-      # HA sends states in subscription order, so wait on the LAST entity of
-      # each group (index 5 daily, 24 hourly) rather than the first.
+      # Refresh the e-paper once per wake, after Home Assistant has sent the time,
+      # current weather and the forecast replies (see api.on_client_connected).
+      # Drawing earlier shows placeholder text until the next refresh. The timeout
+      # still draws something if HA is unreachable.
       - wait_until:
           condition:
             lambda: |-
               return id(ha_time).now().is_valid()
                 && !std::isnan(id(current_temp).state)
-                && id(daily_day5).has_state()
-                && id(daily_condition5).has_state()
-                && !std::isnan(id(daily_precip5).state)
-                && !std::isnan(id(hourly_temp24).state)
-                && !std::isnan(id(hourly_precip24).state)
-                && id(hourly_hour24).has_state()
-                && id(current_dusk).has_state();
+                && !id(fc_daily).empty()
+                && !id(fc_hourly).empty();
           timeout: 20s
       - component.update: epaper_display
+globals:
+  # Raw forecast replies from Home Assistant, parsed when the display is drawn
+  # (so times are formatted in the local time zone once the clock has synced).
+  #   daily : D;<dawn>,<dusk>;<epoch>,<condition>,<high>,<low>,<precip%>;...(6 days)
+  #   hourly: H;<epoch>,<temp>,<precip%>;...(25 hours)     "x" = missing value
+  - id: fc_daily
+    type: std::string
+    initial_value: '""'
+  - id: fc_hourly
+    type: std::string
+    initial_value: '""'
+
+api:
+  on_client_connected:
+    # Ask Home Assistant for the forecasts. The response_template runs inside HA and
+    # trims the reply to the few fields drawn, so no template sensors are needed in
+    # Home Assistant. Needs "Allow the device to perform Home Assistant actions"
+    # enabled for this device in the ESPHome integration.
+    - homeassistant.action:
+        action: weather.get_forecasts
+        data:
+          entity_id: ${weather_entity_id}
+          type: daily
+        capture_response: true
+        response_template: |-
+          D;{{ as_timestamp(state_attr('${sun_entity_id}', 'next_dawn'), 0) | int }},{{ as_timestamp(state_attr('${sun_entity_id}', 'next_dusk'), 0) | int }}
+          {%- for e in response['${weather_entity_id}']['forecast'][:6] -%}
+          ;{{ as_timestamp(e.datetime) | int }},{{ e.condition | default('x', true) }},{{ e.temperature if e.temperature is number else 'x' }},{{ e.templow if e.templow is number else 'x' }},{{ e.precipitation_probability if e.precipitation_probability is number else 'x' }}
+          {%- endfor -%}
+        on_success:
+          - lambda: |-
+              const char *txt = response["response"].as<const char *>();
+              if (txt != nullptr && txt[0] == 'D') {
+                id(fc_daily) = txt;
+              } else {
+                ESP_LOGW("forecast", "daily forecast reply was not usable");
+              }
+        on_error:
+          - logger.log:
+              level: WARN
+              format: "daily forecast request failed (is 'Allow the device to perform Home Assistant actions' enabled?)"
+    - homeassistant.action:
+        action: weather.get_forecasts
+        data:
+          entity_id: ${weather_entity_id}
+          type: hourly
+        capture_response: true
+        response_template: |-
+          H
+          {%- for e in response['${weather_entity_id}']['forecast'][:25] -%}
+          ;{{ as_timestamp(e.datetime) | int }},{{ e.temperature if e.temperature is number else 'x' }},{{ e.precipitation_probability if e.precipitation_probability is number else 'x' }}
+          {%- endfor -%}
+        on_success:
+          - lambda: |-
+              const char *txt = response["response"].as<const char *>();
+              if (txt != nullptr && txt[0] == 'H') {
+                id(fc_hourly) = txt;
+              } else {
+                ESP_LOGW("forecast", "hourly forecast reply was not usable");
+              }
+        on_error:
+          - logger.log:
+              level: WARN
+              format: "hourly forecast request failed"
+
 deep_sleep:
   id: deep_sleep_1
   run_duration: 30s 
@@ -269,475 +323,6 @@ sensor:
     entity_id: ${allergy_index_entity_id}
     internal: True
 
-  # daily temps
-  - platform: homeassistant
-    id: daily_tempAM0
-    entity_id: ${daily_forecast_entity_id}
-    attribute: tempAM0
-    internal: true
-  - platform: homeassistant
-    id: daily_tempPM0
-    entity_id: ${daily_forecast_entity_id}
-    attribute: tempPM0
-    internal: true
-  - platform: homeassistant
-    id: daily_tempAM1
-    entity_id: ${daily_forecast_entity_id}
-    attribute: tempAM1
-    internal: true
-  - platform: homeassistant
-    id: daily_tempPM1
-    entity_id: ${daily_forecast_entity_id}
-    attribute: tempPM1
-    internal: true
-  - platform: homeassistant
-    id: daily_tempAM2
-    entity_id: ${daily_forecast_entity_id}
-    attribute: tempAM2
-    internal: true
-  - platform: homeassistant
-    id: daily_tempPM2
-    entity_id: ${daily_forecast_entity_id}
-    attribute: tempPM2
-    internal: true
-  - platform: homeassistant
-    id: daily_tempAM3
-    entity_id: ${daily_forecast_entity_id}
-    attribute: tempAM3
-    internal: true
-  - platform: homeassistant
-    id: daily_tempPM3
-    entity_id: ${daily_forecast_entity_id}
-    attribute: tempPM3
-    internal: true
-  - platform: homeassistant
-    id: daily_tempAM4
-    entity_id: ${daily_forecast_entity_id}
-    attribute: tempAM4
-    internal: true
-  - platform: homeassistant
-    id: daily_tempPM4
-    entity_id: ${daily_forecast_entity_id}
-    attribute: tempPM4
-    internal: true
-  - platform: homeassistant
-    id: daily_tempAM5
-    entity_id: ${daily_forecast_entity_id}
-    attribute: tempAM5
-    internal: true
-  - platform: homeassistant
-    id: daily_tempPM5
-    entity_id: ${daily_forecast_entity_id}
-    attribute: tempPM5
-    internal: true
-
-  # daily precip
-  - platform: homeassistant
-    id: daily_precipAM0
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precipAM0
-    internal: true
-  - platform: homeassistant
-    id: daily_precipPM0
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precipPM0
-    internal: true
-  - platform: homeassistant
-    id: daily_precipAM1
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precipAM1
-    internal: true
-  - platform: homeassistant
-    id: daily_precipPM1
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precipPM1
-    internal: true
-  - platform: homeassistant
-    id: daily_precipAM2
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precipAM2
-    internal: true
-  - platform: homeassistant
-    id: daily_precipPM2
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precipPM2
-    internal: true
-  - platform: homeassistant
-    id: daily_precipAM3
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precipAM3
-    internal: true
-  - platform: homeassistant
-    id: daily_precipPM3
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precipPM3
-    internal: true
-  - platform: homeassistant
-    id: daily_precipAM4
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precipAM4
-    internal: true
-  - platform: homeassistant
-    id: daily_precipPM4
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precipPM4
-    internal: true
-  - platform: homeassistant
-    id: daily_precipAM5
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precipAM5
-    internal: true
-  - platform: homeassistant
-    id: daily_precipPM5
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precipPM5
-    internal: true
-
-  # daily forecast (single) - preferred when available
-  - platform: homeassistant
-    id: daily_high0
-    entity_id: ${daily_forecast_entity_id}
-    attribute: high0
-    internal: true
-  - platform: homeassistant
-    id: daily_low0
-    entity_id: ${daily_forecast_entity_id}
-    attribute: low0
-    internal: true
-  - platform: homeassistant
-    id: daily_precip0
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precip0
-    internal: true
-  - platform: homeassistant
-    id: daily_high1
-    entity_id: ${daily_forecast_entity_id}
-    attribute: high1
-    internal: true
-  - platform: homeassistant
-    id: daily_low1
-    entity_id: ${daily_forecast_entity_id}
-    attribute: low1
-    internal: true
-  - platform: homeassistant
-    id: daily_precip1
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precip1
-    internal: true
-  - platform: homeassistant
-    id: daily_high2
-    entity_id: ${daily_forecast_entity_id}
-    attribute: high2
-    internal: true
-  - platform: homeassistant
-    id: daily_low2
-    entity_id: ${daily_forecast_entity_id}
-    attribute: low2
-    internal: true
-  - platform: homeassistant
-    id: daily_precip2
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precip2
-    internal: true
-  - platform: homeassistant
-    id: daily_high3
-    entity_id: ${daily_forecast_entity_id}
-    attribute: high3
-    internal: true
-  - platform: homeassistant
-    id: daily_low3
-    entity_id: ${daily_forecast_entity_id}
-    attribute: low3
-    internal: true
-  - platform: homeassistant
-    id: daily_precip3
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precip3
-    internal: true
-  - platform: homeassistant
-    id: daily_high4
-    entity_id: ${daily_forecast_entity_id}
-    attribute: high4
-    internal: true
-  - platform: homeassistant
-    id: daily_low4
-    entity_id: ${daily_forecast_entity_id}
-    attribute: low4
-    internal: true
-  - platform: homeassistant
-    id: daily_precip4
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precip4
-    internal: true
-  - platform: homeassistant
-    id: daily_high5
-    entity_id: ${daily_forecast_entity_id}
-    attribute: high5
-    internal: true
-  - platform: homeassistant
-    id: daily_low5
-    entity_id: ${daily_forecast_entity_id}
-    attribute: low5
-    internal: true
-  - platform: homeassistant
-    id: daily_precip5
-    entity_id: ${daily_forecast_entity_id}
-    attribute: precip5
-    internal: true
-
-  # hourly temps
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp0
-    id: hourly_temp0
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp1
-    id: hourly_temp1
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp2
-    id: hourly_temp2
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp3
-    id: hourly_temp3
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp4
-    id: hourly_temp4
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp5
-    id: hourly_temp5
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp6
-    id: hourly_temp6
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp7
-    id: hourly_temp7
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp8
-    id: hourly_temp8
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp9
-    id: hourly_temp9
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp10
-    id: hourly_temp10
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp11
-    id: hourly_temp11
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp12
-    id: hourly_temp12
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp13
-    id: hourly_temp13
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp14
-    id: hourly_temp14
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp15
-    id: hourly_temp15
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp16
-    id: hourly_temp16
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp17
-    id: hourly_temp17
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp18
-    id: hourly_temp18
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp19
-    id: hourly_temp19
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp20
-    id: hourly_temp20
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp21
-    id: hourly_temp21
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp22
-    id: hourly_temp22
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp23
-    id: hourly_temp23
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: temp24
-    id: hourly_temp24
-    internal: true
-
-  # hourly precips
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip0
-    id: hourly_precip0
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip1
-    id: hourly_precip1
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip2
-    id: hourly_precip2
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip3
-    id: hourly_precip3
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip4
-    id: hourly_precip4
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip5
-    id: hourly_precip5
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip6
-    id: hourly_precip6
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip7
-    id: hourly_precip7
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip8
-    id: hourly_precip8
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip9
-    id: hourly_precip9
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip10
-    id: hourly_precip10
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip11
-    id: hourly_precip11
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip12
-    id: hourly_precip12
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip13
-    id: hourly_precip13
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip14
-    id: hourly_precip14
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip15
-    id: hourly_precip15
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip16
-    id: hourly_precip16
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip17
-    id: hourly_precip17
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip18
-    id: hourly_precip18
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip19
-    id: hourly_precip19
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip20
-    id: hourly_precip20
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip21
-    id: hourly_precip21
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip22
-    id: hourly_precip22
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip23
-    id: hourly_precip23
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: precip24
-    id: hourly_precip24
-    internal: true
 
 text_sensor:
   # current
@@ -755,16 +340,6 @@ text_sensor:
     attribute: friendly_name
     internal: true
   - platform: homeassistant
-    id: current_dawn
-    entity_id: ${sun_info_entity_id}
-    attribute: dawn
-    internal: True
-  - platform: homeassistant
-    id: current_dusk
-    entity_id: ${sun_info_entity_id}
-    attribute: dusk
-    internal: True
-  - platform: homeassistant
     id: current_allergy_rating
     entity_id: ${allergy_index_entity_id}
     attribute: rating
@@ -774,257 +349,6 @@ text_sensor:
     entity_id: ${pollution_level_entity_id}
     internal: True
 
-  # daily days
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: day0
-    id: daily_day0
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: day1
-    id: daily_day1
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: day2
-    id: daily_day2
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: day3
-    id: daily_day3
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: day4
-    id: daily_day4
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: day5
-    id: daily_day5
-    internal: true
-
-  # daily conditions
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: condition0
-    id: daily_condition0
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: condition1
-    id: daily_condition1
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: condition2
-    id: daily_condition2
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: condition3
-    id: daily_condition3
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: condition4
-    id: daily_condition4
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: condition5
-    id: daily_condition5
-    internal: true
-
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: conditionAM0
-    id: daily_conditionAM0
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: conditionPM0
-    id: daily_conditionPM0
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: conditionAM1
-    id: daily_conditionAM1
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: conditionPM1
-    id: daily_conditionPM1
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: conditionAM2
-    id: daily_conditionAM2
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: conditionPM2
-    id: daily_conditionPM2
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: conditionAM3
-    id: daily_conditionAM3
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: conditionPM3
-    id: daily_conditionPM3
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: conditionAM4
-    id: daily_conditionAM4
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: conditionPM4
-    id: daily_conditionPM4
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: conditionAM5
-    id: daily_conditionAM5
-    internal: true
-  - platform: homeassistant
-    entity_id: ${daily_forecast_entity_id}
-    attribute: conditionPM5
-    id: daily_conditionPM5
-    internal: true
-
-  # hourly hours
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour0
-    id: hourly_hour0
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour1
-    id: hourly_hour1
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour2
-    id: hourly_hour2
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour3
-    id: hourly_hour3
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour4
-    id: hourly_hour4
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour5
-    id: hourly_hour5
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour6
-    id: hourly_hour6
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour7
-    id: hourly_hour7
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour8
-    id: hourly_hour8
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour9
-    id: hourly_hour9
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour10
-    id: hourly_hour10
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour11
-    id: hourly_hour11
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour12
-    id: hourly_hour12
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour13
-    id: hourly_hour13
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour14
-    id: hourly_hour14
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour15
-    id: hourly_hour15
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour16
-    id: hourly_hour16
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour17
-    id: hourly_hour17
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour18
-    id: hourly_hour18
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour19
-    id: hourly_hour19
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour20
-    id: hourly_hour20
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour21
-    id: hourly_hour21
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour22
-    id: hourly_hour22
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour23
-    id: hourly_hour23
-    internal: true
-  - platform: homeassistant
-    entity_id: ${hourly_forecast_entity_id}
-    attribute: hour24
-    id: hourly_hour24
-    internal: true
 
 spi:
   clk_pin: GPIO7
@@ -1060,6 +384,32 @@ display:
       int measWidth, measXOoffset, measBaseline, measHeight;
 
       auto ok_float = [](float v) -> bool { return v == v; };  // NaN check
+
+      // Forecast text pushed from Home Assistant (see api.on_client_connected).
+      auto split = [](const std::string &str, char sep) -> std::vector<std::string> {
+        std::vector<std::string> out;
+        size_t start = 0;
+        while (true) {
+          size_t pos = str.find(sep, start);
+          if (pos == std::string::npos) { out.push_back(str.substr(start)); break; }
+          out.push_back(str.substr(start, pos - start));
+          start = pos + 1;
+        }
+        return out;
+      };
+      auto num = [](const std::string &str) -> float {
+        return (str.empty() || str == "x") ? NAN : strtof(str.c_str(), nullptr);
+      };
+      // Local-time formatting. Built by hand: newlib's strftime has no "%-I" (no leading zero).
+      auto local_tm = [](const std::string &epoch) { return ESPTime::from_epoch_local((time_t) atol(epoch.c_str())); };
+      auto clock12 = [](const ESPTime &t, bool with_minutes) -> std::string {
+        int h = t.hour % 12;
+        if (h == 0) h = 12;
+        char buf[12];
+        if (with_minutes) snprintf(buf, sizeof(buf), "%d:%02d%s", h, t.minute, t.hour < 12 ? "AM" : "PM");
+        else snprintf(buf, sizeof(buf), "%d%s", h, t.hour < 12 ? "AM" : "PM");
+        return buf;
+      };
 
       const bool is_night = id(sun_state).has_state()
         ? (id(sun_state).state != "above_horizon")
@@ -1186,35 +536,44 @@ display:
 
       // Daily
       // --------------------------------------------------------------------------------------------
-      std::string daily_days[6]         = { id(daily_day0).state, id(daily_day1).state, id(daily_day2).state, id(daily_day3).state, id(daily_day4).state, id(daily_day5).state };
-      const bool daily_v2 = id(daily_condition0).has_state()
-        && ok_float(id(daily_high0).state)
-        && ok_float(id(daily_low0).state)
-        && ok_float(id(daily_precip0).state);
+      std::string daily_days[6], daily_conditions[6];
+      float daily_highs[6], daily_lows[6], daily_precips[6];
+      std::string dawn_str, dusk_str;
+      for (int i = 0; i < 6; i++) { daily_highs[i] = daily_lows[i] = daily_precips[i] = NAN; }
+      {
+        const auto parts = split(id(fc_daily), ';');   // D;dawn,dusk;day0;day1;...
+        if (parts.size() >= 2 && parts[0] == "D") {
+          const auto sun = split(parts[1], ',');
+          if (sun.size() == 2) {
+            if (atol(sun[0].c_str()) > 0) dawn_str = clock12(local_tm(sun[0]), true);
+            if (atol(sun[1].c_str()) > 0) dusk_str = clock12(local_tm(sun[1]), true);
+          }
+          for (size_t i = 0; i < 6 && i + 2 < parts.size(); i++) {
+            const auto f = split(parts[i + 2], ',');   // epoch,condition,high,low,precip
+            if (f.size() < 5) continue;
+            daily_days[i] = local_tm(f[0]).strftime("%a");
+            daily_conditions[i] = (f[1] == "x") ? "" : f[1];
+            daily_highs[i] = num(f[2]);
+            daily_lows[i] = num(f[3]);
+            daily_precips[i] = num(f[4]);
+          }
+        }
+      }
+      const bool daily_has_data = !daily_conditions[0].empty()
+        && ok_float(daily_highs[0])
+        && ok_float(daily_lows[0])
+        && ok_float(daily_precips[0]);
 
       // Nudge daily tiles upward so the precip text doesn't collide with the hourly plot.
       id(font_16).measure("0", &measWidth, &measXOoffset, &measBaseline, &measHeight);
       const int daily_tile_y_shift = measHeight;
 
       bool freeze_warning = false;
-      const bool daily_compat = id(daily_conditionAM0).has_state()
-        && id(daily_conditionPM0).has_state()
-        && ok_float(id(daily_tempAM0).state)
-        && ok_float(id(daily_tempPM0).state)
-        && ok_float(id(daily_precipAM0).state)
-        && ok_float(id(daily_precipPM0).state);
-
-      const bool daily_has_data = daily_v2 || daily_compat;
       if (!daily_has_data) {
-        it.printf(542, 135, id(font_20), TextAlign::CENTER, "Missing Home Assistant templates");
-        it.printf(542, 160, id(font_16), TextAlign::CENTER, "Install: home-assistant-e1001-templates.yaml");
-        it.printf(542, 180, id(font_16), TextAlign::CENTER, "See README: Home Assistant template sensors");
-      } else if (daily_v2) {
-        std::string daily_conditions[6] = { id(daily_condition0).state, id(daily_condition1).state, id(daily_condition2).state, id(daily_condition3).state, id(daily_condition4).state, id(daily_condition5).state };
-        float daily_highs[6]            = { id(daily_high0).state, id(daily_high1).state, id(daily_high2).state, id(daily_high3).state, id(daily_high4).state, id(daily_high5).state };
-        float daily_lows[6]             = { id(daily_low0).state, id(daily_low1).state, id(daily_low2).state, id(daily_low3).state, id(daily_low4).state, id(daily_low5).state };
-        float daily_precips[6]          = { id(daily_precip0).state, id(daily_precip1).state, id(daily_precip2).state, id(daily_precip3).state, id(daily_precip4).state, id(daily_precip5).state };
-
+        it.printf(542, 135, id(font_20), TextAlign::CENTER, "Daily forecast unavailable");
+        it.printf(542, 160, id(font_16), TextAlign::CENTER, "Allow device actions for this device");
+        it.printf(542, 180, id(font_16), TextAlign::CENTER, "(HA > ESPHome integration > Configure)");
+      } else {
         const int daily_tile_base_x = 354;
         const int daily_tile_step_x = 74;
         for (int i = 0; i < 6; i++) {
@@ -1236,41 +595,6 @@ display:
             freeze_warning = true;
           }
         }
-      } else {
-        // Back-compat: collapse twice-daily (AM/PM) into a single daily summary.
-        std::string daily_conditionsAM[6] = { id(daily_conditionAM0).state, id(daily_conditionAM1).state, id(daily_conditionAM2).state, id(daily_conditionAM3).state, id(daily_conditionAM4).state, id(daily_conditionAM5).state };
-        std::string daily_conditionsPM[6] = { id(daily_conditionPM0).state, id(daily_conditionPM1).state, id(daily_conditionPM2).state, id(daily_conditionPM3).state, id(daily_conditionPM4).state, id(daily_conditionPM5).state };
-        float daily_tempsAM[6]            = { id(daily_tempAM0).state, id(daily_tempAM1).state, id(daily_tempAM2).state, id(daily_tempAM3).state, id(daily_tempAM4).state, id(daily_tempAM5).state };
-        float daily_tempsPM[6]            = { id(daily_tempPM0).state, id(daily_tempPM1).state, id(daily_tempPM2).state, id(daily_tempPM3).state, id(daily_tempPM4).state, id(daily_tempPM5).state };
-        float daily_precipsAM[6]          = { id(daily_precipAM0).state, id(daily_precipAM1).state, id(daily_precipAM2).state, id(daily_precipAM3).state, id(daily_precipAM4).state, id(daily_precipAM5).state };
-        float daily_precipsPM[6]          = { id(daily_precipPM0).state, id(daily_precipPM1).state, id(daily_precipPM2).state, id(daily_precipPM3).state, id(daily_precipPM4).state, id(daily_precipPM5).state };
-
-        const int daily_tile_base_x = 354;
-        const int daily_tile_step_x = 74;
-        for (int i = 0; i < 6; i++) {
-          const int daily_tile_x = daily_tile_base_x + i * daily_tile_step_x;
-          const float high_temp = daily_tempsAM[i] > daily_tempsPM[i] ? daily_tempsAM[i] : daily_tempsPM[i];
-          const float low_temp = daily_tempsAM[i] < daily_tempsPM[i] ? daily_tempsAM[i] : daily_tempsPM[i];
-          const float precip_chance = daily_precipsAM[i] > daily_precipsPM[i] ? daily_precipsAM[i] : daily_precipsPM[i];
-          const std::string &day_condition = (daily_precipsPM[i] >= daily_precipsAM[i]) ? daily_conditionsPM[i] : daily_conditionsAM[i];
-
-          if (!daily_days[i].empty()) {
-            it.printf(daily_tile_x,  90, id(font_30_bold), TextAlign::CENTER, "%s", daily_days[i].c_str());
-          }
-          if (!day_condition.empty()) {
-            it.printf(daily_tile_x, 150 - daily_tile_y_shift, id(font_icon_50), TextAlign::CENTER, "%s", getConditionIcon(day_condition));
-          }
-          if (ok_float(high_temp) && ok_float(low_temp)) {
-            it.printf(daily_tile_x, 185 - daily_tile_y_shift, id(font_18), TextAlign::CENTER, "%.0f°/%.0f°", high_temp, low_temp);
-          }
-          if (ok_float(precip_chance)) {
-            it.printf(daily_tile_x, 205 - daily_tile_y_shift, id(font_18), TextAlign::CENTER, "%.0f%%", precip_chance);
-          }
-
-          if (!freeze_warning && ok_float(low_temp) && (low_temp <= 32)) {
-            freeze_warning = true;
-          }
-        }
       }
       if (daily_has_data && freeze_warning) {
         it.printf(345, 40, id(font_30_bold), TextAlign::BOTTOM_CENTER, "Freeze");
@@ -1281,46 +605,29 @@ display:
 
       // Hourly
       // --------------------------------------------------------------------------------------------
-      const bool hourly_has_data = id(hourly_hour0).has_state()
-        && ok_float(id(hourly_temp0).state)
-        && ok_float(id(hourly_precip0).state);
+      std::string hourly_hours[25];
+      float hourly_temps[25], hourly_precips[25];
+      for (int i = 0; i < 25; i++) { hourly_temps[i] = hourly_precips[i] = NAN; }
+      {
+        const auto parts = split(id(fc_hourly), ';');   // H;hour0;hour1;...
+        if (parts.size() >= 2 && parts[0] == "H") {
+          for (size_t i = 0; i < 25 && i + 1 < parts.size(); i++) {
+            const auto f = split(parts[i + 1], ',');   // epoch,temp,precip
+            if (f.size() < 3) continue;
+            hourly_hours[i] = clock12(local_tm(f[0]), false);
+            hourly_temps[i] = num(f[1]);
+            hourly_precips[i] = num(f[2]);
+          }
+        }
+      }
+      bool hourly_has_data = !hourly_hours[0].empty();
+      for (int i = 0; i < 25 && hourly_has_data; i++) {
+        hourly_has_data = ok_float(hourly_temps[i]) && ok_float(hourly_precips[i]);
+      }
 
-      std::string hourly_hours[25] = {
-        id(hourly_hour0).state, id(hourly_hour1).state, id(hourly_hour2).state,
-        id(hourly_hour3).state, id(hourly_hour4).state, id(hourly_hour5).state,
-        id(hourly_hour6).state, id(hourly_hour7).state, id(hourly_hour8).state,
-        id(hourly_hour9).state, id(hourly_hour10).state, id(hourly_hour11).state,
-        id(hourly_hour12).state, id(hourly_hour13).state, id(hourly_hour14).state,
-        id(hourly_hour15).state, id(hourly_hour16).state, id(hourly_hour17).state,
-        id(hourly_hour18).state, id(hourly_hour19).state, id(hourly_hour20).state, 
-        id(hourly_hour21).state, id(hourly_hour22).state, id(hourly_hour23).state,
-        id(hourly_hour24).state,
-      };
-      float hourly_temps[25] = {
-        id(hourly_temp0).state, id(hourly_temp1).state, id(hourly_temp2).state,
-        id(hourly_temp3).state, id(hourly_temp4).state, id(hourly_temp5).state,
-        id(hourly_temp6).state, id(hourly_temp7).state, id(hourly_temp8).state,
-        id(hourly_temp9).state, id(hourly_temp10).state, id(hourly_temp11).state,
-        id(hourly_temp12).state, id(hourly_temp13).state, id(hourly_temp14).state,
-        id(hourly_temp15).state, id(hourly_temp16).state, id(hourly_temp17).state,
-        id(hourly_temp18).state, id(hourly_temp19).state, id(hourly_temp20).state,
-        id(hourly_temp21).state, id(hourly_temp22).state, id(hourly_temp23).state,
-        id(hourly_temp24).state,
-      };
-      float hourly_precips[25] = {
-        id(hourly_precip0).state, id(hourly_precip1).state, id(hourly_precip2).state,
-        id(hourly_precip3).state, id(hourly_precip4).state, id(hourly_precip5).state,
-        id(hourly_precip6).state, id(hourly_precip7).state, id(hourly_precip8).state,
-        id(hourly_precip9).state, id(hourly_precip10).state, id(hourly_precip11).state,
-        id(hourly_precip12).state, id(hourly_precip13).state, id(hourly_precip14).state,
-        id(hourly_precip15).state, id(hourly_precip16).state, id(hourly_precip17).state,
-        id(hourly_precip18).state, id(hourly_precip19).state, id(hourly_precip20).state,
-        id(hourly_precip21).state, id(hourly_precip22).state, id(hourly_precip23).state,
-        id(hourly_precip24).state,
-      };
       if (!hourly_has_data) {
         it.printf(531, 340, id(font_20), TextAlign::CENTER, "Hourly forecast unavailable");
-        it.printf(531, 365, id(font_16), TextAlign::CENTER, "Install HA templates (README)");
+        it.printf(531, 365, id(font_16), TextAlign::CENTER, "Check the Home Assistant connection");
       } else {
         for (int i = 0; i < 6; i++) {
           it.printf(310, 410-i*40, id(font_16), TextAlign::CENTER_RIGHT, "%d°", i*20);
@@ -1439,22 +746,10 @@ display:
 
       it.printf(0, 310, id(font_icon_50), "\U000F059C"); // sunrise
       it.printf(50, 307, id(font_20), "Dawn");
-      if (id(current_dawn).has_state() && !id(current_dawn).state.empty()) {
-        std::string dawn_str = id(current_dawn).state;
-        if (!dawn_str.empty() && dawn_str[0] == '0') dawn_str.erase(0, 1);
-        it.printf(50, 330, id(font_22_bold), "%s", dawn_str.c_str());
-      } else {
-        it.printf(50, 330, id(font_22_bold), "--");
-      }
+      it.printf(50, 330, id(font_22_bold), "%s", dawn_str.empty() ? "--" : dawn_str.c_str());
       it.printf(140, 310, id(font_icon_50), "\U000F059B"); // sunset
       it.printf(190, 307, id(font_20), "Dusk");
-      if (id(current_dusk).has_state() && !id(current_dusk).state.empty()) {
-        std::string dusk_str = id(current_dusk).state;
-        if (!dusk_str.empty() && dusk_str[0] == '0') dusk_str.erase(0, 1);
-        it.printf(190, 330, id(font_22_bold), "%s", dusk_str.c_str());
-      } else {
-        it.printf(190, 330, id(font_22_bold), "--");
-      }
+      it.printf(190, 330, id(font_22_bold), "%s", dusk_str.empty() ? "--" : dusk_str.c_str());
       
       it.printf(140, 420, id(font_30_bold), TextAlign::BOTTOM_CENTER, "Inside");
       it.rectangle(0, 415, 280, 2);

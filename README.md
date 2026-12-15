@@ -7,44 +7,14 @@ website via GitHub pages that utilizes [ESP Web Tools](https://esphome.github.io
 
 ## Quickstart (Home Assistant)
 
-### 1) Install the Home Assistant template sensors (forecast + dawn/dusk)
+### 1) Let the device ask Home Assistant for forecasts
 
-ESPHome can’t directly consume the `weather.get_forecasts` service response, so you need a small Home Assistant Template that flattens the forecast into simple sensor attributes.
+Nothing to install in Home Assistant. On each wake the display calls `weather.get_forecasts` itself (daily and hourly),
+reads the dawn/dusk times from your sun entity, and formats everything in your local time zone.
 
-- **Template file in this repo**: [`home-assistant-e1001-templates.yaml`](https://raw.githubusercontent.com/pdugas/e1001-weather-display/main/home-assistant-e1001-templates.yaml)
-- **What it creates**:
-  - `sensor.e1001_daily_forecast` (attributes `day0..5`, `condition0..5`, `high0..5`, `low0..5`, `precip0..5`)
-  - `sensor.e1001_hourly_forecast` (attributes `hour0..24`, `temp0..24`, `precip0..24`)
-  - `sensor.e1001_sun_info` (attributes `dawn`, `dusk`)
-
-To use it:
-
-- Copy the YAML from the linked template file into Home Assistant’s **`template:`** configuration. You can do this either inline in `configuration.yml`/`configuration.yaml`, or by saving it as a separate `templates.yaml` file in your HA config directory (usually `/config/`) and including it.
-
-Example (inline in `configuration.yaml`):
-
-```yaml
-template:
-  # Paste the contents of `home-assistant-e1001-templates.yaml` here (it starts with `- trigger:`)
-  - trigger:
-      - platform: time_pattern
-        minutes: "/30"
-      - platform: homeassistant
-        event: start
-    # ... rest of the template ...
-```
-
-Example (separate `templates.yaml` file):
-
-- Save the contents of `home-assistant-e1001-templates.yaml` as `/config/templates.yaml`
-- Add this line to `configuration.yaml`:
-
-```yaml
-template: !include templates.yaml
-```
-
-- Set `e1001_weather_entity` to your weather entity (e.g. `weather.nws` or `weather.pirateweather`) and `e1001_sun_entity` to your sun entity (usually `sun.sun`)
-- Restart Home Assistant (or reload Templates)
+It does need permission to perform actions: after the device is added to Home Assistant, open
+**Settings → Devices & services → ESPHome → your device → Configure** and enable
+**Allow the device to perform Home Assistant actions**. Requires ESPHome 2025.10 or newer.
 
 ### 2) Create your ESPHome device YAML
 
@@ -61,7 +31,7 @@ substitutions:
   # If set (non-empty), this becomes the title. If empty, the display falls back to the weather entity name.
   location_name: "Chez Dugas"
 
-  # Must match `e1001_weather_entity` in `templates.yaml`.
+  # Your weather entity (e.g. `weather.nws`, `weather.pirateweather`).
   weather_entity_id: "weather.pirateweather"
 
   # Optional integrations
@@ -110,12 +80,9 @@ captive_portal:
 
 ## Troubleshooting
 
-- **Forecast sensors show `unknown` / no attributes**
-  - Confirm `templates.yaml` uses `service: weather.get_forecasts` (not `action:`) and includes a `homeassistant.start` trigger.
-  - Reload Templates or restart Home Assistant.
-  - Check the entities exist: `sensor.e1001_daily_forecast`, `sensor.e1001_hourly_forecast`, `sensor.e1001_sun_info`.
-- **Display says “Missing Home Assistant templates”**
-  - The node can’t read the expected HA entities. Verify the three `sensor.e1001_*` entities above exist and have attributes.
-  - Ensure the device is running firmware compiled from your HA ESPHome YAML (see “Flash the firmware”).
+- **Display says “Daily forecast unavailable”**
+  - Enable **Allow the device to perform Home Assistant actions** for the device (Settings → Devices & services → ESPHome → your device → Configure). Without it Home Assistant rejects the forecast request.
+  - Check `weather_entity_id` is a real weather entity that supports forecasts (Developer tools → Actions → `weather.get_forecasts`).
+  - The device log shows `daily forecast request failed` when the request is refused.
 - **No logs / device disappears**
   - Deep sleep run duration can be too short for Wi‑Fi + API + sensor reads. Increase `deep_sleep.run_duration` in your device YAML.
