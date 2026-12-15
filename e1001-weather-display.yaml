@@ -24,11 +24,19 @@ esphome:
       - component.update: battery_voltage
       - component.update: battery_level
       - component.update: sht4x_component
-      # Force at least one display refresh per boot.
-      # Home Assistant-backed sensors may not have values immediately.
-      - delay: 3s
-      - component.update: epaper_display
-      - delay: 20s
+      # Refresh the e-paper once per wake, after Home Assistant has sent the
+      # time, current weather, forecast templates and sun info. Drawing earlier
+      # shows "--" and "Missing Home Assistant templates" placeholders until the
+      # next refresh. The timeout still draws something if HA is unreachable.
+      - wait_until:
+          condition:
+            lambda: |-
+              return id(ha_time).now().is_valid()
+                && !std::isnan(id(current_temp).state)
+                && id(daily_condition0).has_state()
+                && !std::isnan(id(hourly_temp0).state)
+                && id(current_dawn).has_state();
+          timeout: 20s
       - component.update: epaper_display
 deep_sleep:
   id: deep_sleep_1
@@ -215,9 +223,6 @@ sensor:
     entity_id: ${weather_entity_id}
     attribute: temperature
     internal: True
-    on_value: 
-      then:
-        - component.update: epaper_display
   - platform: homeassistant
     id: current_humidity
     entity_id: ${weather_entity_id}
