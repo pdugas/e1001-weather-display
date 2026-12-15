@@ -546,6 +546,54 @@ display:
       right -= measWidth + 10;
       // timestamp
       char timeStr[32];
+      // Build the zone abbreviation ourselves: ESPTime::to_c_tm() leaves tm_zone empty and some
+      // libc builds report "GMT" there even when the offset is right. Prefer tm_zone from
+      // localtime_r, fall back to the tzname[] table set up by tzset().
+      time_t ts = now.timestamp;
+      struct tm lt;
+      tzset();
+      localtime_r(&ts, &lt);
+      const char *zn = lt.tm_zone;
+      if (zn == nullptr || zn[0] == '\0' || strcmp(zn, "GMT") == 0)
+        zn = tzname[lt.tm_isdst > 0 ? 1 : 0];
+      ESP_LOGD("clock", "TZ='%s' tm_zone='%s' tzname='%s'/'%s' isdst=%d", getenv("TZ") ? getenv("TZ") : "(unset)",
+               lt.tm_zone ? lt.tm_zone : "(null)", tzname[0], tzname[1], lt.tm_isdst);
+      size_t n = strftime(timeStr, sizeof(timeStr), "%R", &lt);  // e.g. 23:33
+      snprintf(timeStr + n, sizeof(timeStr) - n, " %s", zn);
+      it.printf(right, bottom+3, id(font_20), TextAlign::BOTTOM_RIGHT, "%s", battStr);
+      id(font_20).measure(battStr, &measWidth, &measXOoffset, &measBaseline, &measHeight);
+      right -= measWidth;
+      // battery icon
+      auto battState = id(battery_level).state;
+      const char* iconStr;
+      if (battState < 10) {
+        iconStr = "\U000F10CD"; // dead
+      } else if (battState < 20) {
+        iconStr = "\U000F007A"; // 10%
+      } else if (battState < 30) {
+        iconStr = "\U000F007B"; // 20%
+      } else if (battState < 40) {
+        iconStr = "\U000F007C"; // 30%
+      } else if (battState < 50) {
+        iconStr = "\U000F007D"; // 40%
+      } else if (battState < 60) {
+        iconStr = "\U000F007E"; // 50%
+      } else if (battState < 70) {
+        iconStr = "\U000F007F"; // 60%
+      } else if (battState < 80) {
+        iconStr = "\U000F0080"; // 70%
+      } else if (battState < 90) {
+        iconStr = "\U000F0081"; // 80%
+      } else if (battState < 100) {
+        iconStr = "\U000F0082"; // 90%
+      } else {
+        iconStr = "\U000F0079"; // 100%
+      }
+      it.printf(right, bottom, id(font_icon_20), TextAlign::BOTTOM_RIGHT, iconStr);
+      id(font_icon_20).measure(iconStr, &measWidth, &measXOoffset, &measBaseline, &measHeight);
+      right -= measWidth + 10;
+      // timestamp
+      char timeStr[32];
       // Re-derive the broken-down time with localtime_r so the zone abbreviation (%Z) is set;
       // ESPTime::to_c_tm() leaves it empty, which printed "GMT" next to the local time.
       time_t ts = now.timestamp;
