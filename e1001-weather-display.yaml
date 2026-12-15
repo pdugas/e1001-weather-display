@@ -28,14 +28,20 @@ esphome:
       # time, current weather, forecast templates and sun info. Drawing earlier
       # shows "--" and "Missing Home Assistant templates" placeholders until the
       # next refresh. The timeout still draws something if HA is unreachable.
+      # HA sends states in subscription order, so wait on the LAST entity of
+      # each group (index 5 daily, 24 hourly) rather than the first.
       - wait_until:
           condition:
             lambda: |-
               return id(ha_time).now().is_valid()
                 && !std::isnan(id(current_temp).state)
-                && id(daily_condition0).has_state()
-                && !std::isnan(id(hourly_temp0).state)
-                && id(current_dawn).has_state();
+                && id(daily_day5).has_state()
+                && id(daily_condition5).has_state()
+                && !std::isnan(id(daily_precip5).state)
+                && !std::isnan(id(hourly_temp24).state)
+                && !std::isnan(id(hourly_precip24).state)
+                && id(hourly_hour24).has_state()
+                && id(current_dusk).has_state();
           timeout: 20s
       - component.update: epaper_display
 deep_sleep:
