@@ -546,18 +546,15 @@ display:
       right -= measWidth + 10;
       // timestamp
       char timeStr[32];
-      // Build the zone abbreviation ourselves: ESPTime::to_c_tm() leaves tm_zone empty and some
-      // libc builds report "GMT" there even when the offset is right. Prefer tm_zone from
-      // localtime_r, fall back to the tzname[] table set up by tzset().
+      // Zone abbreviation: this libc's struct tm has no tm_zone and strftime("%Z") printed "GMT",
+      // so read the tzname[] table that tzset() fills from the timezone Home Assistant gave us.
       time_t ts = now.timestamp;
       struct tm lt;
       tzset();
       localtime_r(&ts, &lt);
-      const char *zn = lt.tm_zone;
-      if (zn == nullptr || zn[0] == '\0' || strcmp(zn, "GMT") == 0)
-        zn = tzname[lt.tm_isdst > 0 ? 1 : 0];
-      ESP_LOGD("clock", "TZ='%s' tm_zone='%s' tzname='%s'/'%s' isdst=%d", getenv("TZ") ? getenv("TZ") : "(unset)",
-               lt.tm_zone ? lt.tm_zone : "(null)", tzname[0], tzname[1], lt.tm_isdst);
+      const char *zn = tzname[lt.tm_isdst > 0 ? 1 : 0];
+      ESP_LOGD("clock", "TZ='%s' tzname='%s'/'%s' isdst=%d", getenv("TZ") ? getenv("TZ") : "(unset)", tzname[0],
+               tzname[1], lt.tm_isdst);
       size_t n = strftime(timeStr, sizeof(timeStr), "%R", &lt);  // e.g. 23:33
       snprintf(timeStr + n, sizeof(timeStr) - n, " %s", zn);
       it.printf(right, bottom+3, id(font_20), TextAlign::BOTTOM_RIGHT, timeStr);
