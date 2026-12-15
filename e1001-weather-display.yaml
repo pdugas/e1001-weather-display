@@ -47,56 +47,78 @@ globals:
 
 api:
   on_client_connected:
-    # Ask Home Assistant for the forecasts. The response_template runs inside HA and
-    # trims the reply to the few fields drawn, so no template sensors are needed in
-    # Home Assistant. Needs "Allow the device to perform Home Assistant actions"
-    # enabled for this device in the ESPHome integration.
-    - homeassistant.action:
-        action: weather.get_forecasts
-        data:
-          entity_id: ${weather_entity_id}
-          type: daily
-        capture_response: true
-        response_template: |-
-          D;{{ as_timestamp(state_attr('${sun_entity_id}', 'next_dawn'), 0) | int }},{{ as_timestamp(state_attr('${sun_entity_id}', 'next_dusk'), 0) | int }}
-          {%- for e in response['${weather_entity_id}']['forecast'][:6] -%}
-          ;{{ as_timestamp(e.datetime) | int }},{{ e.condition | default('x', true) }},{{ e.temperature if e.temperature is number else 'x' }},{{ e.templow if e.templow is number else 'x' }},{{ e.precipitation_probability if e.precipitation_probability is number else 'x' }}
-          {%- endfor -%}
-        on_success:
-          - lambda: |-
-              const char *txt = response["response"].as<const char *>();
-              if (txt != nullptr && txt[0] == 'D') {
-                id(fc_daily) = txt;
-              } else {
-                ESP_LOGW("forecast", "daily forecast reply was not usable");
-              }
-        on_error:
-          - logger.log:
-              level: WARN
-              format: "daily forecast request failed (is 'Allow the device to perform Home Assistant actions' enabled?)"
-    - homeassistant.action:
-        action: weather.get_forecasts
-        data:
-          entity_id: ${weather_entity_id}
-          type: hourly
-        capture_response: true
-        response_template: |-
-          H
-          {%- for e in response['${weather_entity_id}']['forecast'][:25] -%}
-          ;{{ as_timestamp(e.datetime) | int }},{{ e.temperature if e.temperature is number else 'x' }},{{ e.precipitation_probability if e.precipitation_probability is number else 'x' }}
-          {%- endfor -%}
-        on_success:
-          - lambda: |-
-              const char *txt = response["response"].as<const char *>();
-              if (txt != nullptr && txt[0] == 'H') {
-                id(fc_hourly) = txt;
-              } else {
-                ESP_LOGW("forecast", "hourly forecast reply was not usable");
-              }
-        on_error:
-          - logger.log:
-              level: WARN
-              format: "hourly forecast request failed"
+    - script.execute: fetch_forecast
+
+script:
+  # Ask Home Assistant for the forecasts. Home Assistant only receives device actions after
+  # it has subscribed to them, which happens just after the connection is up, so wait until
+  # the first state arrives (current_temp) before sending anything; requests sent earlier are
+  # silently dropped. The response_template runs inside HA and trims the reply to the few
+  # fields drawn, so no template sensors are needed in Home Assistant. Needs "Allow the
+  # device to perform Home Assistant actions" enabled for this device in the ESPHome
+  # integration.
+  - id: fetch_forecast
+    mode: single
+    then:
+      - wait_until:
+          condition:
+            lambda: 'return !std::isnan(id(current_temp).state);'
+          timeout: 15s
+      - delay: 300ms
+      - homeassistant.action:
+          action: weather.get_forecasts
+          data:
+            entity_id: ${weather_entity_id}
+            type: daily
+          capture_response: true
+          response_template: |-
+            D;{{ as_timestamp(state_attr('${sun_entity_id}', 'next_dawn'), 0) | int }},{{ as_timestamp(state_attr('${sun_entity_id}', 'next_dusk'), 0) | int }}
+            {%- for e in response['${weather_entity_id}']['forecast'][:6] -%}
+            ;{{ as_timestamp(e.datetime) | int }},{{ e.condition | default('x', true) }},{{ e.temperature if e.temperature is number else 'x' }},{{ e.templow if e.templow is number else 'x' }},{{ e.precipitation_probability if e.precipitation_probability is number else 'x' }}
+            {%- endfor -%}
+          on_success:
+            - lambda: |-
+                const char *txt = response["response"].as<const char *>();
+                if (txt != nullptr && txt[0] == 'D') {
+                  id(fc_daily) = txt;
+                } else {
+                  ESP_LOGW("forecast", "daily forecast reply was not usable");
+                }
+          on_error:
+            - logger.log:
+                level: WARN
+                format: "daily forecast request failed (is 'Allow the device to perform Home Assistant actions' enabled?)"
+      - homeassistant.action:
+          action: weather.get_forecasts
+          data:
+            entity_id: ${weather_entity_id}
+            type: hourly
+          capture_response: true
+          response_template: |-
+            H
+            {%- for e in response['${weather_entity_id}']['forecast'][:25] -%}
+            ;{{ as_timestamp(e.datetime) | int }},{{ e.temperature if e.temperature is number else 'x' }},{{ e.precipitation_probability if e.precipitation_probability is number else 'x' }}
+            {%- endfor -%}
+          on_success:
+            - lambda: |-
+                const char *txt = response["response"].as<const char *>();
+                if (txt != nullptr && txt[0] == 'H') {
+                  id(fc_hourly) = txt;
+                } else {
+                  ESP_LOGW("forecast", "hourly forecast reply was not usable");
+                }
+          on_error:
+            - logger.log:
+                level: WARN
+                format: "hourly forecast request failed"
+      - delay: 5s
+      - if:
+          condition:
+            lambda: 'return id(fc_daily).empty() || id(fc_hourly).empty();'
+          then:
+            - logger.log:
+                level: WARN
+                format: "no forecast reply from Home Assistant after 5s"
 
 deep_sleep:
   id: deep_sleep_1
