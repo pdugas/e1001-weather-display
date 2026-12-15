@@ -546,17 +546,12 @@ display:
       right -= measWidth + 10;
       // timestamp
       char timeStr[32];
-      // Zone abbreviation: this libc's struct tm has no tm_zone and strftime("%Z") printed "GMT",
-      // so read the tzname[] table that tzset() fills from the timezone Home Assistant gave us.
+      // Re-derive the broken-down time with localtime_r so the zone abbreviation (%Z) is set;
+      // ESPTime::to_c_tm() leaves it empty, which printed "GMT" next to the local time.
       time_t ts = now.timestamp;
       struct tm lt;
-      tzset();
       localtime_r(&ts, &lt);
-      const char *zn = tzname[lt.tm_isdst > 0 ? 1 : 0];
-      ESP_LOGD("clock", "TZ='%s' tzname='%s'/'%s' isdst=%d", getenv("TZ") ? getenv("TZ") : "(unset)", tzname[0],
-               tzname[1], lt.tm_isdst);
-      size_t n = strftime(timeStr, sizeof(timeStr), "%R", &lt);  // e.g. 23:33
-      snprintf(timeStr + n, sizeof(timeStr) - n, " %s", zn);
+      strftime(timeStr, sizeof(timeStr), "%R %Z", &lt); // e.g. 23:33 EST
       it.printf(right, bottom+3, id(font_20), TextAlign::BOTTOM_RIGHT, timeStr);
       id(font_20).measure(timeStr, &measWidth, &measXOoffset, &measBaseline, &measHeight);
       right -= measWidth;
